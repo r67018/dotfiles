@@ -86,6 +86,13 @@ let
   '';
 in
 {
+  users.users.protonmail-bridge = {
+    isSystemUser = true;
+    group = "protonmail-bridge";
+    home = stateDir;
+  };
+  users.groups.protonmail-bridge = { };
+
   networking.firewall.interfaces."tailscale0".allowedTCPPorts = [
     imapPort
     smtpPort
@@ -95,8 +102,8 @@ in
     pkgs.protonmail-bridge
     (pkgs.writeShellScriptBin "protonmail-bridge-cli" ''
       set -euo pipefail
-      if [ "$(id -un)" != "ryosei" ]; then
-        echo "ryosei で実行して。例: sudo -u ryosei protonmail-bridge-cli" >&2
+      if [ "$(id -un)" != "protonmail-bridge" ]; then
+        echo "protonmail-bridge で実行して。例: sudo -u protonmail-bridge protonmail-bridge-cli" >&2
         exit 1
       fi
       if systemctl is-active --quiet protonmail-bridge || systemctl is-active --quiet protonmail-bridge-tailscale; then
@@ -127,14 +134,44 @@ in
       pass
     ];
     serviceConfig = {
-      User = "ryosei";
-      Group = "users";
+      User = "protonmail-bridge";
+      Group = "protonmail-bridge";
       StateDirectory = "protonmail-bridge";
       StateDirectoryMode = "0700";
       ExecStartPre = setupPass;
       ExecStart = "${bridge} --noninteractive --log-level info";
       Restart = "on-failure";
       RestartSec = 5;
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      CapabilityBoundingSet = "";
+      AmbientCapabilities = "";
+      RestrictSUIDSGID = true;
+      RestrictNamespaces = true;
+      LockPersonality = true;
+      RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" "AF_NETLINK" ];
+      UMask = "0077";
+    };
+  };
+
+  systemd.services.protonmail-bridge-cert-init = {
+    description = "Ensure initial Tailscale TLS certificate for Proton Mail Bridge";
+    after = [ "tailscaled.service" "network-online.target" ];
+    wants = [ "tailscaled.service" "network-online.target" ];
+    unitConfig = {
+      ConditionPathExists = "!${certBundle}";
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      StateDirectory = "protonmail-bridge-cert";
+      StateDirectoryMode = "0700";
+      ExecStart = renewCert;
     };
   };
 
@@ -164,19 +201,36 @@ in
     description = "Expose Proton Mail Bridge on Tailscale";
     after = [
       "protonmail-bridge.service"
+      "protonmail-bridge-cert-init.service"
       "tailscaled.service"
     ];
+    requires = [ "protonmail-bridge-cert-init.service" ];
     bindsTo = [ "protonmail-bridge.service" ];
     partOf = [ "protonmail-bridge.service" ];
     wants = [ "tailscaled.service" ];
     wantedBy = [ "protonmail-bridge.service" ];
     serviceConfig = {
+      DynamicUser = true;
+      LoadCredential = "cert:${certBundle}";
       Restart = "on-failure";
       RestartSec = 3;
       RuntimeDirectory = "protonmail-bridge-tailscale";
       RuntimeDirectoryMode = "0700";
-      StateDirectory = "protonmail-bridge-cert";
-      StateDirectoryMode = "0700";
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      CapabilityBoundingSet = "";
+      AmbientCapabilities = "";
+      RestrictSUIDSGID = true;
+      RestrictNamespaces = true;
+      LockPersonality = true;
+      RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" "AF_NETLINK" ];
+      UMask = "0077";
       ExecStart = pkgs.writeShellScript "protonmail-bridge-tailscale" ''
         set -euo pipefail
         ip=""
@@ -190,9 +244,6 @@ in
         if [ -z "$ip" ]; then
           echo "tailscale の IPv4 が取れない" >&2
           exit 1
-        fi
-        if [ ! -s "${certBundle}" ]; then
-          ${renewCert}
         fi
         # Bridge は空いてるポートを vault に覚える。先にここが 1143/1025 を掴むと、
         # 初回起動が 1144/1026 にずれて、転送先が空になる。
@@ -226,14 +277,14 @@ in
             timeout tunnel 1h
 
         frontend imap_in
-            bind $ip:${toString imapPort} ssl crt ${certBundle}
+            bind $ip:${toString imapPort} ssl crt $CREDENTIALS_DIRECTORY/cert
             default_backend imap_out
 
         backend imap_out
             server bridge 127.0.0.1:${toString imapPort} ssl verify none
 
         frontend smtp_in
-            bind $ip:${toString smtpPort} ssl crt ${certBundle}
+            bind $ip:${toString smtpPort} ssl crt $CREDENTIALS_DIRECTORY/cert
             default_backend smtp_out
 
         backend smtp_out
