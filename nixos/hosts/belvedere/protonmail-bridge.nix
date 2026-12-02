@@ -86,6 +86,21 @@ let
   '';
 in
 {
+  # Bridge は EventPeriod + EventJitter（既定は 20秒 + 0〜20秒）で
+  # Proton の event API をポーリングする。5秒 + 0〜5秒にして遅れを縮める。
+  # SyncRetryCooldown は同期失敗時の待ち時間なので、そのままにする。
+  nixpkgs.overlays = [
+    (final: prev: {
+      protonmail-bridge = prev.protonmail-bridge.overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace internal/user/user.go \
+            --replace-fail "EventPeriod = 20 * time.Second" "EventPeriod = 5 * time.Second" \
+            --replace-fail "EventJitter = 20 * time.Second" "EventJitter = 5 * time.Second"
+        '';
+      });
+    })
+  ];
+
   users.users.protonmail-bridge = {
     isSystemUser = true;
     group = "protonmail-bridge";
