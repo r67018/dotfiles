@@ -1,0 +1,69 @@
+# Gemini Desktop Commander bridge for belvedere.
+#
+# Gemini -> https://belvedere.tailec8a4.ts.net/mcp (Tailscale Funnel)
+#   -> mcp-auth-proxy on 127.0.0.1:8020 -> supergateway on 127.0.0.1:8010
+#   -> Desktop Commander (stdio MCP, runs as ryosei).
+#
+# Upstream: kuraneko1/gemini-desktop-commander-mcp
+#   proxy/server.py vendored at ./gemini-desktop-commander/server.py
+#   (commit c47a6a8496ab16252b587a8db16ce51964c2d896, MIT).
+#   systemd units translated to NixOS user services; /usr/bin/npx and
+#   /usr/bin/python3 replaced with Nix store paths.
+#
+# Secrets (owner_code, master_bearer, cookie_secret, store.json) are
+# generated at runtime under ~/.config/mcp-auth-proxy (0700 / 0600)
+# and must never be committed to git.
+#
+# Desktop Commander access: allowedDirectories is [] (full filesystem),
+# by user choice. This is a guardrail, not a sandbox: file tools honour
+# it, terminal/shell tools do not, and they run as ryosei.
+{ config, pkgs, lib, ... }:
+
+{
+  systemd.user.services.desktop-commander-bridge = {
+    description = "Desktop Commander MCP via supergateway (stdio -> streamable HTTP, localhost only)";
+    after = [ "network.target" ];
+    wantedBy = [ "default.target" ];
+    serviceConfig = {
+      Type = "simple";
+      Restart = "on-failure";
+      RestartSec = 3;
+      Environment = "PATH=${pkgs.nodejs_26}/bin:/run/current-system/sw/bin:/usr/bin:/bin";
+      ExecStart = "${pkgs.nodejs_26}/bin/npx -y supergateway --stdio \"${pkgs.nodejs_26}/bin/npx -y @wonderwhy-er/desktop-commander\" --outputTransport streamableHttp --stateful --host 127.0.0.1 --port 8010 --streamableHttpPath /mcp";
+    };
+    preStart = ''
+      mkdir -p "$HOME/.claude-server-commander"
+      cat > "$HOME/.claude-server-commander/config.json" <<'EOF'
+      {
+        "blockedCommands": ["mkfs", "format", "mount", "umount", "fdisk", "dd", "parted", "diskpart", "sudo", "su", "passwd", "adduser", "useradd", "usermod", "groupadd", "chsh", "visudo", "shutdown", "reboot", "halt", "poweroff", "init", "iptables", "firewall", "netsh", "sfc", "bcdedit", "reg", "net", "sc", "runas", "cipher", "takeown"],
+        "defaultShell": "${pkgs.zsh}/bin/zsh",
+        "allowedDirectories": [],
+        "telemetryEnabled": false,
+        "fileWriteLineLimit": 50,
+        "fileReadLineLimit": 1000
+      }
+      EOF
+      chmod 600 "$HOME/.claude-server-commander/config.json"
+    '';
+  };
+
+  systemd.user.services.mcp-auth-proxy = {
+    description = "OAuth2 auth proxy in front of Desktop Commander MCP";
+    after = [ "network.target" "desktop-commander-bridge.service" ];
+    wants = [ "desktop-commander-bridge.service" ];
+    wantedBy = [ "default.target" ];
+    serviceConfig = {
+      Type = "simple";
+      Restart = "on-failure";
+      RestartSec = 3;
+      Environment = [
+        "PYTHONUNBUFFERED=1"
+        "MCP_PROXY_PORT=8020"
+        "MCP_UPSTREAM_PORT=8010"
+        "MCP_PROXY_CONF=%h/.config/mcp-auth-proxy"
+        "MCP_PUBLIC_HOST=belvedere.tailec8a4.ts.net"
+      ];
+      ExecStart = "${pkgs.python3}/bin/python3 ${./gemini-desktop-commander/server.py}";
+    };
+  };
+}
