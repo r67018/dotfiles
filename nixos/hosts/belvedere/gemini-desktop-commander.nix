@@ -20,8 +20,14 @@
 # by user choice. This is a guardrail, not a sandbox: file tools honour
 # it, terminal/shell tools do not, and they run as ryosei.
 { config, pkgs, lib, ... }:
-
+let
+  proxyPort = 8020;
+  upstreamPort = 8010;
+  tailscale = lib.getExe config.services.tailscale.package;
+in
 {
+  users.users.ryosei.linger = true;
+
   systemd.user.services.desktop-commander-bridge = {
     description = "Desktop Commander MCP via supergateway (stdio -> streamable HTTP, localhost only)";
     after = [ "network.target" ];
@@ -31,7 +37,7 @@
       Restart = "on-failure";
       RestartSec = 3;
       Environment = "PATH=${pkgs.nodejs_26}/bin:/run/current-system/sw/bin:/usr/bin:/bin";
-      ExecStart = "${pkgs.nodejs_26}/bin/npx -y supergateway --stdio \"${pkgs.nodejs_26}/bin/npx -y @wonderwhy-er/desktop-commander\" --outputTransport streamableHttp --stateful --host 127.0.0.1 --port 8010 --streamableHttpPath /mcp";
+      ExecStart = "${pkgs.nodejs_26}/bin/npx -y supergateway --stdio \"${pkgs.nodejs_26}/bin/npx -y @wonderwhy-er/desktop-commander\" --outputTransport streamableHttp --stateful --host 127.0.0.1 --port ${toString upstreamPort} --streamableHttpPath /mcp";
     };
     preStart = ''
       mkdir -p "$HOME/.claude-server-commander"
@@ -60,12 +66,45 @@
       RestartSec = 3;
       Environment = [
         "PYTHONUNBUFFERED=1"
-        "MCP_PROXY_PORT=8020"
-        "MCP_UPSTREAM_PORT=8010"
+        "MCP_PROXY_PORT=${toString proxyPort}"
+        "MCP_UPSTREAM_PORT=${toString upstreamPort}"
         "MCP_PROXY_CONF=%h/.config/mcp-auth-proxy"
         "MCP_PUBLIC_HOST=belvedere.tailec8a4.ts.net"
       ];
       ExecStart = "${pkgs.python3}/bin/python3 ${./gemini-desktop-commander/server.py}";
+    };
+  };
+
+  systemd.services.gemini-desktop-commander-funnel = {
+    description = "Expose Desktop Commander OAuth proxy via Tailscale Funnel";
+    after = [
+      "tailscaled.service"
+      "tailscaled-autoconnect.service"
+      "tailscaled-set.service"
+      "network-online.target"
+    ];
+    wants = [
+      "tailscaled.service"
+      "network-online.target"
+    ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "gemini-desktop-commander-funnel" ''
+        set -euo pipefail
+        for _ in $(seq 1 30); do
+          if ${tailscale} ip -4 >/dev/null 2>&1; then
+            break
+          fi
+          sleep 1
+        done
+        if ! ${tailscale} ip -4 >/dev/null 2>&1; then
+          echo "tailscale is not ready yet" >&2
+          exit 1
+        fi
+        exec ${tailscale} funnel --bg --yes --https=443 "http://127.0.0.1:${toString proxyPort}"
+      '';
     };
   };
 }
