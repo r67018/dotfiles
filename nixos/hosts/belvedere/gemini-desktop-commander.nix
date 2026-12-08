@@ -7,6 +7,8 @@
 # Upstream: kuraneko1/gemini-desktop-commander-mcp
 #   proxy/server.py vendored at ./gemini-desktop-commander/server.py
 #   (commit c47a6a8496ab16252b587a8db16ce51964c2d896, MIT).
+#   Includes local CSP `form-action https:` patch for Chromium multi-hop
+#   OAuth redirects (upstream PR #3).
 #   systemd units translated to NixOS user services; /usr/bin/npx and
 #   /usr/bin/python3 replaced with Nix store paths.
 #
