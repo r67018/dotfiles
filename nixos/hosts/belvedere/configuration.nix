@@ -63,7 +63,7 @@ in
     interfaces."tailscale0".allowedTCPPorts = [ 22 ];
   };
 
-  imports = [ ./protonmail-bridge.nix ./gemini-desktop-commander.nix ];
+  imports = [ ./protonmail-bridge.nix ./gemini-desktop-commander.nix ./antigravity-cli.nix ];
 
   services.openssh.enable = false;
 
