@@ -3,6 +3,8 @@ let
   primaryUser = config.system.primaryUser;
 in
 {
+  imports = [ ../modules/meltype.nix ];
+
   # Determine Installer collision
   nix.enable = false;
   nix.settings.experimental-features = "nix-command flakes";
