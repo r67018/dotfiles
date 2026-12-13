@@ -13,6 +13,7 @@ in
   environment.systemPackages = [
     pkgs.nodejs_26
     pkgs._1password-cli
+    pkgs.gh
   ];
 
   # Antigravity のリモート SSH Language Server など、汎用 Linux 向けの動的リンクバイナリを実行できるようにする。
